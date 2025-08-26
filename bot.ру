@@ -1,0 +1,175 @@
+import sqlite3
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes, CallbackContext
+
+# =======================
+# ДАННЫЕ БОТА
+# =======================
+TOKEN = "8490686482:AAFqvQzaNV5BItvqUFrVyWW9uGMQLsICHYw"
+ADMIN_ID = 1746123296
+CARD_NUMBER = "5614 6821 1199 5470"
+CARD_NAME = "Nodirshoh Y"
+
+# =======================
+# ПРАЙС-ЛИСТЫ
+# =======================
+STAR_PRICES = {
+    50: 18000,
+    100: 30000,
+    150: 42000,
+    200: 54000,
+    250: 66000,
+    300: 78000,
+    350: 90000,
+    500: 122000,
+    700: 170000,
+    800: 194000,
+    900: 218000,
+    1000: 242000,
+    2000: 482000,
+    4000: 962000,
+    5000: 1202000,
+    7000: 1682000,
+    8000: 1922000,
+    9000: 2162000,
+    10000: 2402000,
+}
+
+PREMIUM_PRICES = {
+    "1 месяц": 52000,
+    "3 месяца": 180000,
+    "6 месяцев": 270000,
+    "12 месяцев": 400000,
+}
+
+# =======================
+# БАЗА ДАННЫХ SQLite
+# =======================
+conn = sqlite3.connect("bot_users.db", check_same_thread=False)
+cursor = conn.cursor()
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS users (
+    user_id INTEGER PRIMARY KEY,
+    username TEXT,
+    stars INTEGER DEFAULT 0
+)
+""")
+conn.commit()
+
+# =======================
+# ФУНКЦИИ БОТА
+# =======================
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    keyboard = [
+        [InlineKeyboardButton("⭐ 50", callback_data="buy_star_50"), InlineKeyboardButton("⭐ 100", callback_data="buy_star_100")],
+        [InlineKeyboardButton("⭐ 150", callback_data="buy_star_150"), InlineKeyboardButton("⭐ 200", callback_data="buy_star_200")],
+        [InlineKeyboardButton("⭐ 500", callback_data="buy_star_500"), InlineKeyboardButton("⭐ 1000", callback_data="buy_star_1000")],
+        [InlineKeyboardButton("💎 Telegram Premium", callback_data="buy_premium")]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    await update.message.reply_text(
+        "👋 Привет! Я бот для покупки звёзд и Telegram Premium.\n\n"
+        "Выберите пакет для покупки:",
+        reply_markup=reply_markup,
+    )
+
+async def menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+
+    data = query.data
+
+    # Определяем пакет
+    if data.startswith("buy_star_"):
+        stars = int(data.split("_")[-1])
+        price = STAR_PRICES.get(stars)
+        text = f"⭐ Вы выбрали {stars}⭐ — {price} сум\n" \
+               f"Оплата на карту UzCard:\n💳 {CARD_NUMBER}\n👤 {CARD_NAME}\n\n" \
+               "После оплаты админ подтвердит платеж."
+
+        # Кнопка подтверждения для админа
+        keyboard = [[InlineKeyboardButton(f"Подтвердить {query.from_user.id}", callback_data=f"confirm_star:{query.from_user.id}:{stars}")]]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        await context.bot.send_message(ADMIN_ID, f"🛒 Пользователь @{query.from_user.username} ({query.from_user.id}) хочет купить {stars}⭐", reply_markup=reply_markup)
+
+        await query.edit_message_text(text)
+
+    elif data == "buy_premium":
+        text = "💎 Telegram Premium:\n\n"
+        for plan, price in PREMIUM_PRICES.items():
+            text += f"{plan} — {price} сум\n"
+        text += f"\nОплата на карту UzCard:\n💳 {CARD_NUMBER}\n👤 {CARD_NAME}\n\nПосле оплаты админ подтвердит платеж."
+
+        keyboard = [[InlineKeyboardButton(f"Подтвердить Premium {query.from_user.id}", callback_data=f"confirm_premium:{query.from_user.id}")]]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        await context.bot.send_message(ADMIN_ID, f"🛒 Пользователь @{query.from_user.username} ({query.from_user.id}) хочет купить Premium", reply_markup=reply_markup)
+
+        await query.edit_message_text(text)
+
+# =======================
+# ПОДТВЕРЖДЕНИЕ ЧЕРЕЗ КНОПКИ
+# =======================
+async def button_handler(update: Update, context: CallbackContext):
+    query = update.callback_query
+    await query.answer()
+
+    if update.effective_user.id != ADMIN_ID:
+        await query.edit_message_text("❌ Только админ может подтверждать платежи.")
+        return
+
+    data = query.data
+    if data.startswith("confirm_star:"):
+        parts = data.split(":")
+        user_id = int(parts[1])
+        stars_to_add = int(parts[2])
+
+        # Добавляем пользователя в базу, если нет
+        cursor.execute("INSERT OR IGNORE INTO users (user_id, username, stars) VALUES (?, ?, ?)", (user_id, "", 0))
+        conn.commit()
+
+        # Получаем текущий баланс
+        cursor.execute("SELECT stars FROM users WHERE user_id=?", (user_id,))
+        current_stars = cursor.fetchone()[0]
+
+        new_stars = current_stars + stars_to_add
+        cursor.execute("UPDATE users SET stars=? WHERE user_id=?", (new_stars, user_id))
+        conn.commit()
+
+        await context.bot.send_message(user_id, f"✅ Платёж подтверждён! Вам зачислено {stars_to_add}⭐. Баланс: {new_stars}⭐")
+        await query.edit_message_text(f"✅ Пользователю {user_id} зачислено {stars_to_add}⭐.")
+
+    elif data.startswith("confirm_premium:"):
+        user_id = int(data.split(":")[1])
+        await context.bot.send_message(user_id, f"✅ Платёж Premium подтверждён! Свяжитесь с админом для активации.")
+
+# =======================
+# ПРОСМОТР БАЛАНСА
+# =======================
+async def balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    cursor.execute("SELECT stars FROM users WHERE user_id=?", (user_id,))
+    result = cursor.fetchone()
+    if result:
+        stars = result[0]
+    else:
+        stars = 0
+        cursor.execute("INSERT OR IGNORE INTO users (user_id, username, stars) VALUES (?, ?, ?)", (user_id, update.effective_user.username, 0))
+        conn.commit()
+    await update.message.reply_text(f"💫 Ваш баланс: {stars}⭐")
+
+# =======================
+# ЗАПУСК БОТА
+# =======================
+def main():
+    app = Application.builder().token(TOKEN).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("balance", balance))
+    app.add_handler(CallbackQueryHandler(menu))
+    app.add_handler(CallbackQueryHandler(button_handler, pattern="^confirm_"))
+
+    print("🤖 Бот запущен...")
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
